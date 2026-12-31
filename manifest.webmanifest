@@ -1,0 +1,37 @@
+{
+  "name": "走过的城",
+  "short_name": "走过的城",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "description": "用六种颜色标记走过的城市，拼出你的足迹地图。无需登录，足迹只保存在自己的设备上。",
+  "id": "/citymap/",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#DBF2E9",
+  "theme_color": "#DBF2E9",
+  "categories": [
+    "travel",
+    "lifestyle"
+  ],
+  "icons": [
+    {
+      "src": "./app-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./app-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
