@@ -456,7 +456,7 @@ dialog.siteMenu{width:min(435px,93vw)}
 .siteShareButtons{flex:1;min-width:0}
 .siteMenu .siteShareButtons button{display:flex;justify-content:center;padding:.62em .5em;white-space:nowrap;min-height:42px}
 .siteQR{border-radius:14px;border:2px solid var(--ink);width:40%;height:auto;flex:none}
-#siteURL{background:white;width:100%;user-select:all;border:1.7px solid #acc5bd;border-radius:12px;padding:.7em .6em;margin:1em 0 .38em;outline-offset:2px;font:16px system-ui,sans-serif;color:var(--ink);text-align:center}
+#siteURL{display:block;box-sizing:border-box;resize:none;height:4.6em;overflow-wrap:anywhere;word-break:normal;white-space:pre-wrap;line-height:1.4;cursor:text;appearance:none;background:white;width:100%;user-select:all;border:1.7px solid #acc5bd;border-radius:12px;padding:.7em .6em;margin:1em 0 .38em;outline-offset:2px;font:clamp(12px,3.5vw,14px)/1.4 system-ui,sans-serif;color:var(--ink);text-align:center}
 .siteMenu .sitePrivacy{font-size:.83em;color:#365b57;text-align:center;line-height:1.4}
 .siteInstall{background:var(--mint);border-radius:14px;margin-top:1em;padding:1em}
 .siteInstall p{margin-top:.5em}
@@ -1848,6 +1848,7 @@ const shareRoot = new URL('./', location.href).href;
 const isInstalled = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 let installRequest = null;
 let offlineReady = false;
+let cacheUnavailable = !('serviceWorker' in navigator && window.isSecureContext);
 const siteIcon = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2"><path d="M12 15V2m-4.6 4.6L12 2l4.6 4.6M7 10H5q-2 0-2 2v7q0 2 2 2h14q2 0 2-2v-7q0-2-2-2h-2"/></svg>';
 const phoneIcon = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.1"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 18.5h4M12 6v8m-3-3 3 3 3-3"/></svg>';
 const entry = document.createElement('button');
@@ -1871,7 +1872,7 @@ function installTip(){
 function refreshInstallInfo(){
  const status=$('appCache');
  if(!status)return;
- status.textContent=offlineReady?'地图已缓存，可离线使用':'首次打开请保持联网，等待地图缓存完成。';
+ status.textContent=offlineReady?'地图已缓存，可离线使用':cacheUnavailable?'当前未能启用离线缓存，请联网使用。':'首次打开请保持联网，等待地图缓存完成。';
  $('installInfo').textContent=installTip();
  $('installHere').hidden=!installRequest||isInstalled();
 }
@@ -1885,7 +1886,7 @@ function openSiteMenu(){
    <button id="copySite" class="card">${icon('list')}复制网址</button>
    <button id="downloadQR" class="card" ${qrImage?'':'hidden'}>${icon('download')}保存二维码</button>
   </div></section>
-  <input id="siteURL" readonly aria-label="公开网址" dir="ltr">
+  <textarea id="siteURL" rows="2" spellcheck="false" readonly aria-label="公开网址" dir="ltr"></textarea>
   <div class="sitePrivacy" role="status" id="shareNote">只分享空白地图，不附带你的足迹。</div>
   <section class="siteInstall">
    <h3>${phoneIcon}${isInstalled()?'已添加到桌面':'添加到桌面'}</h3>
@@ -1926,11 +1927,11 @@ window.addEventListener('appinstalled',()=>{
  if(dialog.open&&dialog.classList.contains('siteMenu'))dialog.close();
  notice('已添加「走过的城」')
 });
-if('serviceWorker' in navigator&&window.isSecureContext){
+if(!cacheUnavailable){
  navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'}).then(()=>navigator.serviceWorker.ready).then(registration=>{
-   offlineReady=registration.scope===shareRoot;
+   offlineReady=registration.scope===shareRoot;cacheUnavailable=!offlineReady;
    refreshInstallInfo()
- }).catch(()=>{offlineReady=false;refreshInstallInfo()});
+ }).catch(()=>{cacheUnavailable=true;offlineReady=false;refreshInstallInfo()});
 }
 
 </script>
