@@ -1,7 +1,7 @@
 // One cache per release. Only cache this project’s public, read-only assets.
 const BASE=new URL(self.registration.scope);
 const PREFIX='walked-cities:'+BASE.pathname+':';
-const CACHE=PREFIX+'739bf9e7a80b1604';
+const CACHE=PREFIX+'3ee9893f2a0ecf89';
 const URLS=["app-192.png","app-512.png","maskable-512.png","apple-touch-icon.png","manifest.webmanifest","scan.png","index.html"].map(file=>new URL(file,BASE).href);
 const HOME=new URL('index.html',BASE).href;
 
