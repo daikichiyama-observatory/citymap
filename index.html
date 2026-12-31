@@ -1765,6 +1765,7 @@ const shareRoot = new URL('./', location.href).href;
 const isInstalled = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 let installRequest = null;
 let offlineReady = false;
+let pendingRelease = '';
 let cacheUnavailable = !('serviceWorker' in navigator && window.isSecureContext);
 const siteIcon = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2"><path d="M12 15V2m-4.6 4.6L12 2l4.6 4.6M7 10H5q-2 0-2 2v7q0 2 2 2h14q2 0 2-2v-7q0-2-2-2h-2"/></svg>';
 const phoneIcon = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.1"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 18.5h4M12 6v8m-3-3 3 3 3-3"/></svg>';
@@ -1789,7 +1790,9 @@ function installTip(){
 function refreshInstallInfo(){
  const status=$('appCache');
  if(!status)return;
- status.textContent=offlineReady?'地图已缓存，可离线使用':cacheUnavailable?'当前未能启用离线缓存，请联网使用。':'首次打开请保持联网，等待地图缓存完成。';
+ status.textContent=pendingRelease?'新版已下载，结束当前操作后将自动更新。':
+  offlineReady?'地图已缓存，可离线使用。联网时自动更新。':
+  cacheUnavailable?'当前未能启用离线缓存，请联网使用。':'首次打开请保持联网，等待地图缓存完成。';
  $('installInfo').textContent=installTip();
  $('installHere').hidden=!installRequest||isInstalled();
 }
@@ -1844,12 +1847,176 @@ window.addEventListener('appinstalled',()=>{
  if(dialog.open&&dialog.classList.contains('siteMenu'))dialog.close();
  notice('已添加「走过的城」')
 });
-if(!cacheUnavailable){
- navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'}).then(()=>navigator.serviceWorker.ready).then(registration=>{
-   offlineReady=registration.scope===shareRoot;cacheUnavailable=!offlineReady;
-   refreshInstallInfo()
- }).catch(()=>{cacheUnavailable=true;offlineReady=false;refreshInstallInfo()});
+
+// The web app and its worker carry the same immutable build identifier.
+// Everything transferred between page and worker is a release ID, never a mark.
+const APP_RELEASE='50214bbce64b622b';
+function enableMapUpdates(){
+ const service=navigator.serviceWorker;
+ const workerURL=new URL('sw.js',shareRoot).href;
+ const resumeKey=storageKey+':updating';
+ const pollInterval=15*60*1000, retryInterval=60*1000, quietTime=3500;
+ let busy=false,checkingAgain=false,checkTimer,applyTimer;
+ let lastInteraction=-Infinity,reloading=false,failedTarget='';
+ const held=new Set();
+
+ // Only an automatic navigation should resume the previous map. A normal
+ // launch keeps the original phone/desktop defaults and its saved footprints.
+ function resume(){
+  try{
+   const raw=sessionStorage.getItem(resumeKey);
+   if(!raw)return;
+   sessionStorage.removeItem(resumeKey);
+   const state=JSON.parse(raw);
+   if(Date.now()-state.time>120000)return;
+   if(state.from===APP_RELEASE)failedTarget=state.to; // never loop on stale HTML
+   if(state.saved!==localStorage.getItem(storageKey))return;
+   const readList=list=>list.slice(-200).map(s=>validate({format:'cn-city-conquest',version:2,marks:s.marks,districts:s.districts}));
+   past=readList(state.past);future=readList(state.future);
+   brush=order.includes(state.brush)?state.brush:null;
+   const p=byName[state.area];
+   if(state.view==='area'&&p&&!isSingle(p))go('area',p,!!state.returnToAtlas);
+   else go(state.view==='whole'?'whole':'national');
+   if(atlas&&state.zoom>1&&state.zoom<=12&&Number.isFinite(state.x)&&Number.isFinite(state.y)){
+    zoom=state.zoom;
+    dx=state.x*viewport.clientWidth;dy=state.y*viewport.clientHeight;
+    if(atlas.regions.has(state.focused)){
+     focused=state.focused;
+     layer.classList.add('spotlight');
+     for(const node of layer.querySelectorAll('[data-atlas="'+focused+'"],[data-outline="'+focused+'"]'))node.classList.add('targetProvince');
+    }
+    transform();
+   }
+   if(state.scroll>0)requestAnimationFrame(()=>window.scrollTo(0,state.scroll));
+   if(state.from!==APP_RELEASE)notice('已自动更新');
+  }catch{/* Keep the normal startup state if this browser disallows session storage. */}
+ }
+
+ function queueApply(){
+  clearTimeout(applyTimer);
+  if(!pendingRelease||reloading||document.hidden||!navigator.onLine)return;
+  // A pointer held down, an open picker or a dialog is not idle, even if the
+  // user pauses to read. Resume only after that operation has finished.
+  const wait=Math.max(250,lastInteraction+quietTime-performance.now());
+  applyTimer=setTimeout(applyRelease,wait);
+ }
+ function applyRelease(){
+  if(!pendingRelease||reloading||document.hidden||!navigator.onLine)return;
+  if(dialog.open||selected||held.size||pointers.size||performance.now()-lastInteraction<quietTime){
+   applyTimer=setTimeout(queueApply,650);return;
+  }
+  if(!$('storage').hidden)return;
+  try{
+   // Never overwrite storage on reload. If a second tab has made changes,
+   // the new page must read the latest saved data instead of a stale copy.
+   const saved=localStorage.getItem(storageKey);
+   const persisted=saved?validate(JSON.parse(saved)):{marks:{},districts:[]};
+   if(JSON.stringify(current())!==JSON.stringify(persisted))return;
+   const snapshot={from:APP_RELEASE,to:pendingRelease,time:Date.now(),saved,
+    view,area:area?.name,returnToAtlas,brush,focused,zoom,
+    x:dx/(viewport.clientWidth||1),y:dy/(viewport.clientHeight||1),
+    scroll:window.scrollY,past,future};
+   sessionStorage.setItem(resumeKey,JSON.stringify(snapshot));
+   reloading=true;
+   location.reload();
+  }catch{/* Low storage: keep this page usable until a normal navigation. */}
+ }
+ function interaction(event){
+  lastInteraction=performance.now();
+  if(event.type==='pointerdown')held.add(event.pointerId);
+  if(event.type==='pointerup'||event.type==='pointercancel')held.delete(event.pointerId);
+  if(pendingRelease)queueApply();
+ }
+ for(const type of ['pointerdown','pointerup','pointercancel','click','wheel','keydown','input','scroll']){
+  document.addEventListener(type,interaction,{capture:true,passive:true});
+ }
+ window.addEventListener('blur',()=>held.clear());
+ dialog.addEventListener('close',interaction);
+
+ function readController(){
+  const worker=service.controller;
+  if(!worker||worker.scriptURL!==workerURL)return;
+  if(worker.state!=='activated'){
+   if(worker.state!=='redundant')worker.addEventListener('statechange',readController,{once:true});
+   return;
+  }
+  try{worker.postMessage({type:'citymap:get-release'})}catch{/* A new worker may be taking over. */}
+ }
+ service.addEventListener('message',event=>{
+  const data=event.data;
+  if(event.source!==service.controller||event.source?.scriptURL!==workerURL||data?.type!=='citymap:release'||!/^[a-f0-9]{16}$/.test(data.release))return;
+  offlineReady=true;cacheUnavailable=false;
+  pendingRelease=data.release===APP_RELEASE||data.release===failedTarget?'':data.release;
+  refreshInstallInfo();queueApply();
+ });
+ service.addEventListener('controllerchange',readController);
+
+ function schedule(delay){
+  clearTimeout(checkTimer);
+  if(!document.hidden&&navigator.onLine)checkTimer=setTimeout(check,delay);
+ }
+ function track(worker){
+  if(!worker||worker.scriptURL!==workerURL)return;
+  const changed=()=>{
+   if(worker.state==='activated'){
+    worker.removeEventListener('statechange',changed);
+    readController();
+   }else if(worker.state==='redundant'){
+    worker.removeEventListener('statechange',changed);
+    if(!service.controller){cacheUnavailable=true;refreshInstallInfo()}
+    schedule(retryInterval);
+   }
+  };
+  worker.addEventListener('statechange',changed);
+  changed();
+ }
+ const watched=new WeakSet();
+ function watch(reg){
+  if(watched.has(reg))return;
+  watched.add(reg);
+  reg.addEventListener('updatefound',()=>track(reg.installing));
+  track(reg.installing||reg.waiting);
+ }
+ async function check(){
+  if(reloading)return;
+  readController();
+  if(document.hidden||!navigator.onLine)return;
+  if(busy){checkingAgain=true;return}
+  busy=true;
+  schedule(pollInterval);
+  try{
+   let reg=await service.getRegistration(shareRoot);
+   if(!reg||reg.scope!==shareRoot||reg.active?.scriptURL!==workerURL){
+    reg=await service.register('./sw.js',{scope:'./',updateViaCache:'none'});
+    watch(reg);
+   }else{
+    watch(reg);
+    if(!reg.installing&&!reg.waiting)await reg.update();
+   }
+   readController();
+  }catch{
+   if(!service.controller){cacheUnavailable=true;refreshInstallInfo()}
+   schedule(retryInterval);
+  }finally{
+   busy=false;
+   if(checkingAgain){checkingAgain=false;schedule(800)}
+  }
+ }
+ function foreground(){
+  if(document.hidden)return;
+  queueApply();check();
+ }
+ window.addEventListener('online',foreground);
+ window.addEventListener('offline',()=>{clearTimeout(checkTimer);clearTimeout(applyTimer)});
+ document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){clearTimeout(checkTimer);clearTimeout(applyTimer);held.clear()}
+  else foreground();
+ });
+ window.addEventListener('pageshow',e=>{if(e.persisted)foreground()});
+ resume();
+ check();
 }
+if(!cacheUnavailable)enableMapUpdates();
 
 </script>
 <script type="text/plain" id="font-license">

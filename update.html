@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#DBF2E9">
+<meta name="robots" content="noindex">
+<title>走过的城 · 更新地图</title>
+<link rel="icon" href="./app-192.png">
+<style>
+ *{box-sizing:border-box}
+ body{margin:0;min-height:100vh;min-height:100svh;background:#dbf2e9;color:#143a3d;display:grid;place-items:center;font-family:system-ui,"PingFang SC",sans-serif}
+ main{width:min(90vw,360px);text-align:center;padding:28px 20px 24px;background:#fffef7;border:2.5px solid;border-radius:24px;box-shadow:3px 4px #143a3d}
+ img{border-radius:17px;border:2px solid}
+ h1{font-size:26px;margin:8px 0 12px;letter-spacing:.08em}
+ p{line-height:1.7;font-size:15px;margin:0 0 16px}
+ a,button{margin:3px 5px;color:inherit;font:inherit;display:inline-block;background:white;cursor:pointer;border:2px solid;border-radius:40px;text-decoration:none;padding:.54em 1em;box-shadow:1px 2px #143a3d}
+ button{background:#ffda70}
+ [hidden]{display:none}
+</style>
+</head>
+<body>
+<main>
+ <img src="./app-192.png" alt="" width="70" height="70">
+ <h1>走过的城</h1>
+ <p id="progress" role="status">正在检查更新，完成后自动进入地图。</p>
+ <button id="retry" hidden>再试一次</button><a href="./">返回地图</a>
+</main>
+<script>
+ // Earlier releases cached the homepage before they supported automatic
+ // transitions. This optional entry point is outside that cache.
+ const root=new URL('./',location.href);
+ const service=navigator.serviceWorker;
+ const retry=document.getElementById('retry');
+ function openMap(){location.replace(root.href)}
+ function fallback(){
+  document.getElementById('progress').textContent='更新还没完成。可以联网后重试，或先返回地图。';
+  retry.hidden=false;
+ }
+ retry.addEventListener('click',()=>location.reload());
+ function ping(){
+  const worker=service.controller;
+  if(!worker||worker.scriptURL!==new URL('sw.js',root).href)return;
+  if(worker.state==='activated')worker.postMessage({type:'citymap:get-release'});
+  else worker.addEventListener('statechange',ping,{once:true});
+ }
+ if(!service||!window.isSecureContext)openMap();
+ else{
+  setTimeout(fallback,14000);
+  service.addEventListener('message',e=>{
+   if(e.source===service.controller&&e.data?.type==='citymap:release'&&/^[a-f0-9]{16}$/.test(e.data.release))openMap();
+  });
+  service.addEventListener('controllerchange',ping);
+  service.register('./sw.js',{scope:'./',updateViaCache:'none'}).then(async reg=>{
+   if(reg.active&&!reg.installing&&!reg.waiting)await reg.update();
+   ping()
+  }).catch(fallback);
+ }
+</script>
+</body>
+</html>
